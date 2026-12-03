@@ -6,7 +6,6 @@
 #define OPENTS_MUSL_MATH_H
 
 #include "features.h"
-#include <emmintrin.h>
 #include <float.h>
 #include <stdint.h>
 
@@ -42,6 +41,11 @@ double scalbn(double, int);
 double fabs(double);
 
 /* The square root instruction rounds correctly, so it agrees on every processor. */
+#if defined(_M_X64) || defined(_M_IX86) || defined(__x86_64__) || defined(__i386__)
+#include <emmintrin.h>
 static __inline double sqrt(double x) { return _mm_cvtsd_f64(_mm_sqrt_sd(_mm_set_sd(x), _mm_set_sd(x))); }
+#else
+static __inline double sqrt(double x) { return __builtin_sqrt(x); }
+#endif
 
 #endif
