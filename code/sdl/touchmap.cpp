@@ -19,29 +19,23 @@
 namespace
 {
 
-/// A contact held this long without leaving its origin presses the right button on release.
+/// A lone contact held still for this long fires a pure right click (no preceding left press),
+/// so sidebar long presses can pause and then cancel production without resuming on hold.
 constexpr Uint64 LONG_PRESS_MS = 400;
 
-/// A contact that stayed within this many pixels of its origin is still a candidate for the
-/// long press. The game starts its rubber band at the system drag distance, which the platform
-/// layer reports as four pixels, so a contact that moved further has already begun a band and
-/// must never turn into a right click under it.
-constexpr float LONG_PRESS_SLOP_PX = 4.0f;
+/// Radius in density-independent pixels (dp) of the stay-still zone before a lone contact
+/// turns into a drag. Kept unified for taps, drags, and long presses so finger wobble inside
+/// this radius never aborts a long press or starts an accidental box select.
+constexpr float DRAG_THRESHOLD_DP = 8.0f;
 
-/// Movement past this many logical pixels from the origin turns a contact into a drag.
-constexpr float DRAG_THRESHOLD_LOGICAL_PX = 15.0f;
+/// Minimum drag threshold in window pixels when display scale is small or unavailable.
+constexpr float MIN_DRAG_THRESHOLD_PX = 15.0f;
 
 /// Two contacts cannot share a point, so a contact landing here repeats a tracked one.
 constexpr float DUPLICATE_CONTACT_PX = 2.0f;
 
 /// Contacts tracked at once: one drives the cursor, a pair pans the view.
 constexpr int MAX_FINGERS = 2;
-
-/// A lone contact presses the left button only after this long. Two fingers land within a few
-/// tens of milliseconds of each other, so a pan cancels the press before it becomes a click.
-/// A press and release is a click to the game, and a click on the battlefield with units
-/// selected is a move order, which a pan must not issue.
-constexpr Uint64 PRESS_DELAY_MS = 90;
 
 /// A synthesized click stays pressed this long. The game samples the buttons once a frame, so
 /// a press and release in the same instant is invisible to it.
@@ -57,7 +51,7 @@ struct Finger
 
 enum class Gesture
 {
-	/// One contact down, no button yet; the cursor follows it.
+	/// One contact down, no button pressed yet; waiting to resolve as tap, drag, long press, or pan.
 	Pending,
 	/// A held left button: the select box, or a slider and list drag.
 	Drag,
@@ -73,6 +67,7 @@ struct Mapper
 	Gesture Current = Gesture::Pending;
 	float OriginX = 0.0f;
 	float OriginY = 0.0f;
+	float DisplayScale = 1.0f;
 	Uint64 Started = 0;
 	bool SuppressTap = false;
 
@@ -89,16 +84,8 @@ struct Mapper
 	Uint64 LastActivity = 0;
 	bool LeftDown = false;
 	bool RightDown = false;
-	Uint64 LeftPressedAt = 0;
 
-	// A press waiting for the next pump pass, so the interface sees the pointer before the
-	// button, and the release that follows once it has been held long enough.
-	bool PressPending = false;
-	Uint64 PressAt = 0;
-	Uint8 PressButton = 0;
-	float PressX = 0.0f;
-	float PressY = 0.0f;
-
+	// Scheduled release for synthesized clicks so press and release are always paired across frames.
 	bool ReleasePending = false;
 	Uint8 ReleaseButton = 0;
 	float ReleaseX = 0.0f;
@@ -198,9 +185,9 @@ float Distance(float ax, float ay, float bx, float by)
 
 float Drag_Threshold(void)
 {
-	// SDL reports a contact against the window, so a threshold measured in window pixels
-	// already scales with the display.
-	return(DRAG_THRESHOLD_LOGICAL_PX);
+	float const scale = MapperState.DisplayScale > 0.0f ? MapperState.DisplayScale : 1.0f;
+	float const threshold = DRAG_THRESHOLD_DP * scale;
+	return(threshold > MIN_DRAG_THRESHOLD_PX ? threshold : MIN_DRAG_THRESHOLD_PX);
 }
 
 void Emit_Motion(void (*sink)(SDL_Event const &), float x, float y)
@@ -229,7 +216,6 @@ void Schedule_Release(float x, float y, Uint8 button, Uint64 at)
 	MapperState.ReleaseAt = at;
 }
 
-
 void Emit_Button(void (*sink)(SDL_Event const &), float x, float y, Uint8 button, bool down)
 {
 	MapperState.PointerX = x;
@@ -254,23 +240,26 @@ void Emit_Button(void (*sink)(SDL_Event const &), float x, float y, Uint8 button
 	sink(event);
 }
 
-/// Arms a click where the contact lifted. The pump presses it on its next pass, once the
-/// interface has seen the pointer there, and releases it after the hold.
+/// Completes any scheduled synthetic click release immediately at its own coordinates so
+/// consecutive clicks stay strictly paired and never inherit stale positions.
+void Flush_Pending_Release(void (*sink)(SDL_Event const &))
+{
+	if (!MapperState.ReleasePending) {
+		return;
+	}
+
+	MapperState.ReleasePending = false;
+	Emit_Button(sink, MapperState.ReleaseX, MapperState.ReleaseY, MapperState.ReleaseButton, false);
+}
+
+/// Presses a button at the given point and schedules its release after CLICK_HOLD_MS so the
+/// game's per-frame button polling observes the click.
 void Emit_Click(void (*sink)(SDL_Event const &), float x, float y, Uint8 button, Uint64 timestamp)
 {
-	(void)sink;
-	(void)timestamp;
-
-	// Anything still held is released first, so two clicks cannot share one hold.
-	MapperState.ReleasePending = false;
-
-	MapperState.PressPending = true;
-	MapperState.PressButton = button;
-	MapperState.PressX = x;
-	MapperState.PressY = y;
-	MapperState.ReleaseButton = button;
-	MapperState.ReleaseX = x;
-	MapperState.ReleaseY = y;
+	Flush_Pending_Release(sink);
+	Emit_Motion(sink, x, y);
+	Emit_Button(sink, x, y, button, true);
+	Schedule_Release(x, y, button, timestamp + CLICK_HOLD_MS);
 }
 
 void On_Finger_Down(SDL_FingerID id, float x, float y, Uint64 timestamp, int width, int height,
@@ -288,7 +277,7 @@ void On_Finger_Down(SDL_FingerID id, float x, float y, Uint64 timestamp, int wid
 		}
 	}
 
-	// A third contact is ignored, and so is a second one outside a match.
+	// A third contact is ignored.
 	if (tracked >= MAX_FINGERS) {
 		return;
 	}
@@ -296,29 +285,24 @@ void On_Finger_Down(SDL_FingerID id, float x, float y, Uint64 timestamp, int wid
 	Tracked_Add(id, x, y);
 
 	if (tracked == 0) {
+		Flush_Pending_Release(sink);
 		MapperState.Current = Gesture::Pending;
 		MapperState.OriginX = x;
 		MapperState.OriginY = y;
 		MapperState.Started = timestamp;
 		MapperState.SuppressTap = false;
 
-		// The cursor follows the contact at once, but the button waits: a second contact turns
-		// this gesture into a pan, and a press that was already sent would be released as a
-		// click, which the game reads as a move order.
+		// Move the cursor immediately, but hold off on any mouse button until the gesture
+		// resolves into a tap, drag, long-press right click, or two-finger pan.
 		Emit_Motion(sink, x, y);
-		MapperState.PressPending = true;
-		MapperState.PressAt = timestamp + PRESS_DELAY_MS;
-		MapperState.PressButton = SDL_BUTTON_LEFT;
-		MapperState.PressX = x;
-		MapperState.PressY = y;
 		return;
 	}
 
-	// The second contact takes over as a view pan. A press still waiting is simply dropped, so
-	// no click reaches the game; one already sent has to be released.
-	MapperState.PressPending = false;
+	// The second contact takes over as a view pan. Release any drag already in progress;
+	// a pending contact has not pressed any button yet so no stray click reaches the game.
+	Flush_Pending_Release(sink);
 	if (MapperState.LeftDown) {
-		Emit_Button(sink, x, y, SDL_BUTTON_LEFT, false);
+		Emit_Button(sink, MapperState.PointerX, MapperState.PointerY, SDL_BUTTON_LEFT, false);
 	}
 
 	float cx = 0.0f;
@@ -334,6 +318,8 @@ void On_Finger_Down(SDL_FingerID id, float x, float y, Uint64 timestamp, int wid
 void On_Finger_Motion(SDL_FingerID id, float x, float y, Uint64 timestamp,
 	void (*sink)(SDL_Event const &))
 {
+	(void)timestamp;
+
 	if (!Tracked(id)) {
 		return;
 	}
@@ -347,19 +333,16 @@ void On_Finger_Motion(SDL_FingerID id, float x, float y, Uint64 timestamp,
 		case Gesture::Pending: {
 			float const threshold = Drag_Threshold();
 
-			// The contact stays pending while it is down, whatever its age: the long press is
-			// decided when it lifts, so a hold that turns into a drag keeps the button down and
-			// the game keeps extending the select box until the finger leaves.
 			if (Distance(x, y, MapperState.OriginX, MapperState.OriginY) > threshold) {
-				// Past the threshold the contact is a select box or a slider drag. The button is
-				// already down from where it landed, so the box starts at the origin.
+				// Past the threshold the contact is a select box or a slider drag: press at
+				// the origin so the box starts where the finger landed, then move to x, y.
+				Flush_Pending_Release(sink);
+				Emit_Motion(sink, MapperState.OriginX, MapperState.OriginY);
+				Emit_Button(sink, MapperState.OriginX, MapperState.OriginY, SDL_BUTTON_LEFT, true);
+				Emit_Motion(sink, x, y);
 				MapperState.Current = Gesture::Drag;
 				MapperState.SuppressTap = false;
-				Emit_Motion(sink, x, y);
-				return;
 			}
-
-			Emit_Motion(sink, x, y);
 			return;
 		}
 
@@ -390,7 +373,8 @@ void Reanchor_As_Pending(Uint64 timestamp, SDL_FingerID lifting)
 			MapperState.OriginX = finger.X;
 			MapperState.OriginY = finger.Y;
 			MapperState.Started = timestamp;
-			// The surviving contact rode a multi-finger gesture, so lifting it must not click.
+			// The surviving contact rode a multi-finger gesture, so lifting or holding it
+			// must not click.
 			MapperState.SuppressTap = true;
 			return;
 		}
@@ -418,39 +402,25 @@ void On_Finger_Up(SDL_FingerID id, float x, float y, Uint64 timestamp, bool canc
 			MapperState.SuppressTap = false;
 			MapperState.Current = Gesture::Done;
 
-			bool const held = elapsed >= LONG_PRESS_MS;
-			bool const still = Distance(x, y, MapperState.OriginX, MapperState.OriginY) <= LONG_PRESS_SLOP_PX;
-
-			Emit_Motion(sink, x, y);
-
-			// A tap that lasted less than one pass of the game loop would be pressed and
-			// released inside the same sample, and the game would not see a click at all. The
-			// release waits out the shortest hold the loop can observe.
-			if (MapperState.PressPending) {
-				// The contact lifted before the press was due: press on the next pass and release
-				// after the hold, so the game sees the click. Without the scheduled release the
-				// button stayed down and the click only completed on the next tap.
-				MapperState.PressAt = timestamp;
-				MapperState.ReleaseX = x;
-				MapperState.ReleaseY = y;
-				MapperState.ReleaseButton = SDL_BUTTON_LEFT;
-				MapperState.ReleasePending = true;
-				MapperState.ReleaseAt = timestamp + CLICK_HOLD_MS;
-			} else {
-				Uint64 const heldsince = timestamp >= MapperState.LeftPressedAt
-					? timestamp - MapperState.LeftPressedAt
-					: 0;
-				if (heldsince < CLICK_HOLD_MS) {
-					Schedule_Release(x, y, SDL_BUTTON_LEFT, MapperState.LeftPressedAt + CLICK_HOLD_MS);
-				} else {
-					Emit_Button(sink, x, y, SDL_BUTTON_LEFT, false);
-				}
+			if (suppressed || canceled) {
+				return;
 			}
 
-			// A pan's contact and a cancelled one were never a click, but the button has to come
-			// up either way.
-			if (!suppressed && !canceled && held && still) {
-				Emit_Click(sink, x, y, SDL_BUTTON_RIGHT, timestamp);
+			if (Distance(x, y, MapperState.OriginX, MapperState.OriginY) <= Drag_Threshold()) {
+				if (elapsed >= LONG_PRESS_MS) {
+					// Pure right click with no preceding left press.
+					Emit_Click(sink, MapperState.OriginX, MapperState.OriginY, SDL_BUTTON_RIGHT, timestamp);
+				} else {
+					Emit_Click(sink, MapperState.OriginX, MapperState.OriginY, SDL_BUTTON_LEFT, timestamp);
+				}
+			} else {
+				// If a contact jumped past the drag threshold without an intervening motion
+				// event, complete a clean drag rather than dropping it.
+				Flush_Pending_Release(sink);
+				Emit_Motion(sink, MapperState.OriginX, MapperState.OriginY);
+				Emit_Button(sink, MapperState.OriginX, MapperState.OriginY, SDL_BUTTON_LEFT, true);
+				Emit_Motion(sink, x, y);
+				Emit_Button(sink, x, y, SDL_BUTTON_LEFT, false);
 			}
 			return;
 		}
@@ -463,7 +433,9 @@ void On_Finger_Up(SDL_FingerID id, float x, float y, Uint64 timestamp, bool canc
 			}
 			// The band box ends where the finger lifted, not at its last move.
 			Emit_Motion(sink, x, y);
-			Emit_Button(sink, x, y, SDL_BUTTON_LEFT, false);
+			if (MapperState.LeftDown) {
+				Emit_Button(sink, x, y, SDL_BUTTON_LEFT, false);
+			}
 			return;
 
 		case Gesture::Pan:
@@ -488,8 +460,10 @@ void Touch_Reset(void)
 	Uint8 const button = MapperState.RightDown ? SDL_BUTTON_RIGHT : SDL_BUTTON_LEFT;
 	float const x = MapperState.PointerX;
 	float const y = MapperState.PointerY;
+	float const display_scale = MapperState.DisplayScale;
 
 	MapperState = Mapper();
+	MapperState.DisplayScale = display_scale;
 
 	if (release) {
 		MapperState.ReleasePending = true;
@@ -501,10 +475,14 @@ void Touch_Reset(void)
 }
 
 void Touch_Handle_Event(Uint32 type, SDL_FingerID fingerid, float x, float y,
-	Uint64 timestamp, int width, int height, void (*sink)(SDL_Event const &))
+	Uint64 timestamp, int width, int height, float display_scale, void (*sink)(SDL_Event const &))
 {
 	if (sink == nullptr || width <= 0 || height <= 0) {
 		return;
+	}
+
+	if (display_scale > 0.0f) {
+		MapperState.DisplayScale = display_scale;
 	}
 
 	if (MapperState.IgnoringContacts) {
@@ -540,31 +518,23 @@ void Touch_Handle_Event(Uint32 type, SDL_FingerID fingerid, float x, float y,
 
 void Touch_Tick(Uint64 timestamp, void (*sink)(SDL_Event const &))
 {
-	if (MapperState.PressPending && timestamp >= MapperState.PressAt) {
-		MapperState.PressPending = false;
-		Emit_Motion(sink, MapperState.PressX, MapperState.PressY);
-		Emit_Button(sink, MapperState.PressX, MapperState.PressY, MapperState.PressButton, true);
-		MapperState.LeftPressedAt = timestamp;
+	if (sink == nullptr) {
+		return;
+	}
 
-		// A context click is a press and a release with nothing in between, so its release is
-		// scheduled here. The left button is a held gesture: it comes up when the contact does,
-		// which is what keeps a select box growing while the finger is down.
-		if (MapperState.PressButton == SDL_BUTTON_RIGHT) {
-			MapperState.ReleaseX = MapperState.PressX;
-			MapperState.ReleaseY = MapperState.PressY;
-			MapperState.ReleaseButton = SDL_BUTTON_RIGHT;
-			MapperState.ReleasePending = true;
-			MapperState.ReleaseAt = timestamp + CLICK_HOLD_MS;
+	if (MapperState.ReleasePending && timestamp >= MapperState.ReleaseAt) {
+		Flush_Pending_Release(sink);
+	}
+
+	// Fire a pure right click as soon as a lone still contact reaches LONG_PRESS_MS, giving
+	// immediate feedback (such as pausing or cancelling production on the sidebar) with no
+	// preceding left press.
+	if (MapperState.Current == Gesture::Pending && Tracked_Count() == 1 && !MapperState.SuppressTap) {
+		if (timestamp >= MapperState.Started && timestamp - MapperState.Started >= LONG_PRESS_MS) {
+			MapperState.Current = Gesture::Done;
+			Emit_Click(sink, MapperState.OriginX, MapperState.OriginY, SDL_BUTTON_RIGHT, timestamp);
 		}
-		return;
 	}
-
-	if (!MapperState.ReleasePending || timestamp < MapperState.ReleaseAt) {
-		return;
-	}
-
-	MapperState.ReleasePending = false;
-	Emit_Button(sink, MapperState.ReleaseX, MapperState.ReleaseY, MapperState.ReleaseButton, false);
 }
 
 bool Touch_Take_Pan(TouchPan & pan)

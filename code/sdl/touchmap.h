@@ -57,9 +57,10 @@ void Touch_Reset(void);
 /// <param name="timestamp">SDL's millisecond clock.</param>
 /// <param name="width">The window's width in pixels.</param>
 /// <param name="height">The window's height in pixels.</param>
+/// <param name="display_scale">Display density scale (pixels per dp) for drag/long-press slop.</param>
 /// <param name="sink">Receives each synthetic event, in order.</param>
 void Touch_Handle_Event(Uint32 type, SDL_FingerID fingerid, float x, float y,
-	Uint64 timestamp, int width, int height, void (*sink)(SDL_Event const &));
+	Uint64 timestamp, int width, int height, float display_scale, void (*sink)(SDL_Event const &));
 
 /// <summary>
 /// Adds view motion asked for by something other than a contact, such as a pen's side button.

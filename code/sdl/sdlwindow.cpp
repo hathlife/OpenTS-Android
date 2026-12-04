@@ -769,7 +769,7 @@ void Main_Window_Pump_Events(void)
 				// milliseconds, so it is given the same clock the pump ticks with.
 				Touch_Handle_Event(sdlevent.type, sdlevent.tfinger.fingerID,
 					sdlevent.tfinger.x, sdlevent.tfinger.y,
-					SDL_GetTicks(), width, height, &Handle_SDL_Event);
+					SDL_GetTicks(), width, height, Display_Scale(), &Handle_SDL_Event);
 			}
 			continue;
 		}
