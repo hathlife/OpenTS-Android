@@ -34,8 +34,9 @@ files = [
 [layers.platform]
 uses = ["core"]
 files = [
-    "_keyboar", "_xmouse", "delay", "except", "gamewindow", "getcpu", "keyboard", "msgloop",
-    "netsocket_null", "netsocket_posix", "netsocket_win32", "winstub", "wwmouse",
+    "_keyboar", "_xmouse", "androidfolder", "delay", "except", "gamewindow", "getcpu", "keyboard",
+    "msgloop", "netsocket_null", "netsocket_posix", "netsocket_win32", "platform", "winstub",
+    "wwmouse",
 ]
 
 # Surfaces, blitters, palettes, shapes, fonts, voxels, and video decoding.
