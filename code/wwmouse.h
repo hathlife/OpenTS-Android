@@ -97,6 +97,8 @@ class WWMouseClass : public Mouse {
 
 		bool Show_Game_Pointer(void);
 		void Refresh_Pointer_Scale(void);
+		bool Get_Overlay_Cursor(unsigned int const * & pixels, int & width, int & height,
+			int & hotx, int & hoty, unsigned int & generation) const;
 
 	private:
 
@@ -119,10 +121,17 @@ class WWMouseClass : public Mouse {
 		int ReleasedState;
 
 		// The pointer is a system cursor built from the game's shapes, so moving it needs no new frame.
+		// On platforms where OS cursors do not display for stylus input (Android), the rasterized
+		// ARGB8888 pixels are also kept for GPU overlay presentation.
 		struct CachedCursor
 		{
 			int HotX;
 			int HotY;
+			int ScaledHotX;
+			int ScaledHotY;
+			int Width;
+			int Height;
+			std::vector<unsigned int> Pixels;
 			SDL_Cursor * Cursor;
 		};
 
@@ -137,6 +146,12 @@ class WWMouseClass : public Mouse {
 		int CurrentHotX;
 		int CurrentHotY;
 		SDL_Cursor * CurrentCursor;
+		unsigned int const * CurrentOverlayPixels;
+		int CurrentOverlayWidth;
+		int CurrentOverlayHeight;
+		int CurrentOverlayHotX;
+		int CurrentOverlayHotY;
+		unsigned int OverlayGeneration;
 		bool CursorVisible;
 
 		void Get_Bounded_Position(int & x, int & y) const;

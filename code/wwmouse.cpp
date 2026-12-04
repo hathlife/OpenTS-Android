@@ -116,27 +116,28 @@ static int Cursor_Scale(void)
 /// right place. Palette entry zero is the transparent one.
 /// </summary>
 /// <returns>The cursor, or NULL if it could not be built.</returns>
-static SDL_Cursor * Build_Cursor(ShapeSet const * shape, int frame, int hotx, int hoty, int scale)
+static bool Rasterize_Cursor(ShapeSet const * shape, int frame, int hotx, int hoty, int scale,
+	std::vector<unsigned int> & bits, int & width, int & height, int & cursor_hotx, int & cursor_hoty)
 {
 	if (shape == NULL || MouseDrawer == NULL) {
-		return(NULL);
+		return(false);
 	}
 
 	Rect rect = shape->Get_Rect(frame);
 	unsigned char const * data = (unsigned char const *)shape->Get_Data(frame);
 
 	if (!rect.Is_Valid() || data == NULL) {
-		return(NULL);
+		return(false);
 	}
 
-	int width = shape->Get_Width() * scale;
-	int height = shape->Get_Height() * scale;
+	width = shape->Get_Width() * scale;
+	height = shape->Get_Height() * scale;
 
 	if (width <= 0 || height <= 0) {
-		return(NULL);
+		return(false);
 	}
 
-	std::vector<unsigned int> bits((size_t)width * height, 0);
+	bits.assign((size_t)width * height, 0);
 
 	// The shapes are palette indices and the primary is 565, so the drawer's table is
 	// what turns one into the other.
@@ -165,14 +166,14 @@ static SDL_Cursor * Build_Cursor(ShapeSet const * shape, int frame, int hotx, in
 		}
 	}
 
-	int cursor_hotx = hotx * scale;
-	int cursor_hoty = hoty * scale;
+	cursor_hotx = hotx * scale;
+	cursor_hoty = hoty * scale;
 	if (cursor_hotx < 0) cursor_hotx = 0;
 	if (cursor_hoty < 0) cursor_hoty = 0;
 	if (cursor_hotx >= width) cursor_hotx = width - 1;
 	if (cursor_hoty >= height) cursor_hoty = height - 1;
 
-	return(Main_Window_Create_Cursor(bits.data(), width, height, cursor_hotx, cursor_hoty));
+	return(true);
 }
 
 
@@ -191,6 +192,12 @@ WWMouseClass::WWMouseClass(void) :
 	CurrentHotX(0),
 	CurrentHotY(0),
 	CurrentCursor(NULL),
+	CurrentOverlayPixels(NULL),
+	CurrentOverlayWidth(0),
+	CurrentOverlayHeight(0),
+	CurrentOverlayHotX(0),
+	CurrentOverlayHotY(0),
+	OverlayGeneration(1),
 	CursorVisible(true)
 {
 }
@@ -517,6 +524,12 @@ void WWMouseClass::Flush_Cursor_Cache(void)
 	CursorCache.clear();
 	CursorShape = NULL;
 	CurrentCursor = NULL;
+	CurrentOverlayPixels = NULL;
+	CurrentOverlayWidth = 0;
+	CurrentOverlayHeight = 0;
+	CurrentOverlayHotX = 0;
+	CurrentOverlayHotY = 0;
+	OverlayGeneration++;
 }
 
 
@@ -537,22 +550,56 @@ void WWMouseClass::Select_Cursor(ShapeSet const * shape, int frame, int hotx, in
 	CurrentHotY = hoty;
 
 	SDL_Cursor * cursor = NULL;
+	unsigned int const * overlay_pixels = NULL;
+	int overlay_w = 0;
+	int overlay_h = 0;
+	int overlay_hx = 0;
+	int overlay_hy = 0;
 
 	if (frame >= 0 && frame < (int)CursorCache.size()) {
 		CachedCursor & entry = CursorCache[frame];
-		if (entry.Cursor != NULL && (entry.HotX != hotx || entry.HotY != hoty)) {
+		if ((entry.Cursor != NULL || !entry.Pixels.empty()) && (entry.HotX != hotx || entry.HotY != hoty)) {
 			Main_Window_Destroy_Cursor(entry.Cursor);
 			entry.Cursor = NULL;
+			entry.Pixels.clear();
+			entry.Width = 0;
+			entry.Height = 0;
 		}
-		if (entry.Cursor == NULL) {
-			entry.Cursor = Build_Cursor(shape, frame, hotx, hoty, scale);
-			entry.HotX = hotx;
-			entry.HotY = hoty;
+		if (entry.Cursor == NULL && entry.Pixels.empty()) {
+			int width = 0;
+			int height = 0;
+			int scaled_hotx = 0;
+			int scaled_hoty = 0;
+			if (Rasterize_Cursor(shape, frame, hotx, hoty, scale, entry.Pixels, width, height, scaled_hotx, scaled_hoty)) {
+				entry.Width = width;
+				entry.Height = height;
+				entry.ScaledHotX = scaled_hotx;
+				entry.ScaledHotY = scaled_hoty;
+				entry.HotX = hotx;
+				entry.HotY = hoty;
+				entry.Cursor = Main_Window_Create_Cursor(entry.Pixels.data(), width, height, scaled_hotx, scaled_hoty);
+			}
 		}
 		cursor = entry.Cursor;
+		if (!entry.Pixels.empty()) {
+			overlay_pixels = entry.Pixels.data();
+			overlay_w = entry.Width;
+			overlay_h = entry.Height;
+			overlay_hx = entry.ScaledHotX;
+			overlay_hy = entry.ScaledHotY;
+		}
 	}
 
 	CurrentCursor = cursor;
+	if (CurrentOverlayPixels != overlay_pixels || CurrentOverlayWidth != overlay_w || CurrentOverlayHeight != overlay_h
+		|| CurrentOverlayHotX != overlay_hx || CurrentOverlayHotY != overlay_hy) {
+		CurrentOverlayPixels = overlay_pixels;
+		CurrentOverlayWidth = overlay_w;
+		CurrentOverlayHeight = overlay_h;
+		CurrentOverlayHotX = overlay_hx;
+		CurrentOverlayHotY = overlay_hy;
+		OverlayGeneration++;
+	}
 
 	// Over a screen shown beside the game, the screen's pointer stays until the mouse leaves it.
 	if (apply && !UIShell.Owns_Pointer()) {
@@ -602,6 +649,23 @@ void WWMouseClass::Refresh_Pointer_Scale(void)
 	if (CurrentShape != NULL && Cursor_Scale() != CursorCacheScale) {
 		Select_Cursor(CurrentShape, CurrentFrame, CurrentHotX, CurrentHotY, Is_Captured());
 	}
+}
+
+
+bool WWMouseClass::Get_Overlay_Cursor(unsigned int const * & pixels, int & width, int & height,
+	int & hotx, int & hoty, unsigned int & generation) const
+{
+	if (!IsCaptured || !CursorVisible || CurrentOverlayPixels == NULL || CurrentOverlayWidth <= 0 || CurrentOverlayHeight <= 0) {
+		return(false);
+	}
+
+	pixels = CurrentOverlayPixels;
+	width = CurrentOverlayWidth;
+	height = CurrentOverlayHeight;
+	hotx = CurrentOverlayHotX;
+	hoty = CurrentOverlayHotY;
+	generation = OverlayGeneration;
+	return(true);
 }
 
 

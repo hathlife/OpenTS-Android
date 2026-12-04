@@ -26,7 +26,9 @@
 #include "globals.h"
 #include "goptions.h"
 #include "misc.h"
+#include "sdl/penmap.h"
 #include "sdl/sdlwindow.h"
+#include "sdl/touchmap.h"
 #include "surface.h"
 #include "ui/uishell.h"
 #include "videodirty.h"
@@ -73,6 +75,18 @@ static int _PendingHeight = 0;
 
 static std::uint64_t _PresentCount = 0;
 static std::uint64_t _FrameUploadCount = 0;
+
+#if defined(__ANDROID__)
+static unsigned int _UploadedCursorGeneration = 0;
+static bool _LastPenCursorDrawn = false;
+
+static bool Should_Draw_Pen_Cursor(void)
+{
+	return(ScenarioActive && !Movie_Is_Playing() && !UIShell.Screen_Shown()
+		&& Pen_Cursor_Visible() && Pen_Last_Activity() >= Touch_Last_Activity()
+		&& MouseCursor != NULL && MouseCursor->Get_Mouse_State() >= 0);
+}
+#endif
 
 
 static void Refresh_Mouse_Pointer(void)
@@ -337,6 +351,10 @@ void Video_Shutdown(void)
 
 	Backend_Shutdown();
 	_Initialized = false;
+#if defined(__ANDROID__)
+	_UploadedCursorGeneration = 0;
+	_LastPenCursorDrawn = false;
+#endif
 	_Dirty.Reset();
 	_ResizePending = false;
 	_PresentsThisSecond = 0;
@@ -475,6 +493,10 @@ void Video_On_Surface_Restored(void)
 
 	Backend_Shutdown();
 	_Initialized = false;
+#if defined(__ANDROID__)
+	_UploadedCursorGeneration = 0;
+	_LastPenCursorDrawn = false;
+#endif
 
 	if (!Video_Init(window, drawablewidth, drawableheight, Main_Window_Refresh_Rate())) {
 		return;
@@ -545,6 +567,30 @@ static void Present(void)
 			_Dirty.Upload_Completed();
 			_FrameUploadCount++;
 		}
+#if defined(__ANDROID__)
+		bool const draw_cursor = Should_Draw_Pen_Cursor();
+		_LastPenCursorDrawn = draw_cursor;
+		if (draw_cursor) {
+			unsigned int const * cursor_pixels = NULL;
+			int cursor_w = 0;
+			int cursor_h = 0;
+			int cursor_hx = 0;
+			int cursor_hy = 0;
+			unsigned int cursor_gen = 0;
+			if (((WWMouseClass *)MouseCursor)->Get_Overlay_Cursor(
+					cursor_pixels, cursor_w, cursor_h, cursor_hx, cursor_hy, cursor_gen)) {
+				if (cursor_gen != _UploadedCursorGeneration) {
+					Backend_Set_Overlay_Cursor(cursor_pixels, cursor_w, cursor_h, cursor_hx, cursor_hy);
+					_UploadedCursorGeneration = cursor_gen;
+				}
+				int cursor_x = 0;
+				int cursor_y = 0;
+				if (Pen_Pointer_Position(cursor_x, cursor_y)) {
+					Backend_Draw_Overlay_Cursor(cursor_x, cursor_y);
+				}
+			}
+		}
+#endif
 		UIShell.Render_Overlay();
 	}
 	Backend_End_Frame();
@@ -585,6 +631,25 @@ void Video_Present(void)
 /// </summary>
 void Video_Present_If_Dirty(void)
 {
+#if defined(__ANDROID__)
+	bool const want_cursor = Should_Draw_Pen_Cursor();
+	if (want_cursor != _LastPenCursorDrawn) {
+		_Dirty.Mark_Overlay();
+	} else if (want_cursor && MouseCursor != NULL) {
+		unsigned int const * cursor_pixels = NULL;
+		int cursor_w = 0;
+		int cursor_h = 0;
+		int cursor_hx = 0;
+		int cursor_hy = 0;
+		unsigned int cursor_gen = 0;
+		if (((WWMouseClass *)MouseCursor)->Get_Overlay_Cursor(
+				cursor_pixels, cursor_w, cursor_h, cursor_hx, cursor_hy, cursor_gen)
+			&& cursor_gen != _UploadedCursorGeneration) {
+			_Dirty.Mark_Overlay();
+		}
+	}
+#endif
+
 	if (!_Dirty.Is_Dirty()) {
 		return;
 	}

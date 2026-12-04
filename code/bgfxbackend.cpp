@@ -27,6 +27,7 @@
 #include <cstring>
 #include <fs_ocornut_imgui.bin.h>
 #include <malloc.h>
+#include <vector>
 #include <vs_ocornut_imgui.bin.h>
 
 
@@ -40,6 +41,7 @@ static const bgfx::EmbeddedShader _EmbeddedShaders[] = {
 static bool _Initialized = false;
 
 static bgfx::TextureHandle _FrameTexture = BGFX_INVALID_HANDLE;
+static bgfx::TextureHandle _CursorTexture = BGFX_INVALID_HANDLE;
 static bgfx::ProgramHandle _Program = BGFX_INVALID_HANDLE;
 static bgfx::UniformHandle _TextureSampler = BGFX_INVALID_HANDLE;
 static bgfx::FrameBufferHandle _PrescaleTarget = BGFX_INVALID_HANDLE;
@@ -47,6 +49,10 @@ static bgfx::VertexLayout _VertexLayout;
 
 static int _FrameWidth = 0;
 static int _FrameHeight = 0;
+static int _CursorWidth = 0;
+static int _CursorHeight = 0;
+static int _CursorHotX = 0;
+static int _CursorHotY = 0;
 
 static bool _FrameUploaded = false;
 
@@ -164,7 +170,7 @@ static void Build_Convert_Table(void)
 /// Submits one textured rectangle covering the given destination. False means the
 /// transient vertex memory ran out and nothing was submitted.
 /// </summary>
-static bool Submit_Quad(bgfx::ViewId view, bgfx::TextureHandle texture, float x, float y, float width, float height, unsigned int samplerflags, bool flipv = false)
+static bool Submit_Quad(bgfx::ViewId view, bgfx::TextureHandle texture, float x, float y, float width, float height, unsigned int samplerflags, bool flipv = false, bool blend_alpha = false)
 {
 	bgfx::TransientVertexBuffer buffer;
 
@@ -187,9 +193,14 @@ static bool Submit_Quad(bgfx::ViewId view, bgfx::TextureHandle texture, float x,
 	vertex[4] = { x + width, y + height, 1.0f, vbottom, white };
 	vertex[5] = { x, y + height, 0.0f, vbottom, white };
 
+	uint64_t state = BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A;
+	if (blend_alpha) {
+		state |= BGFX_STATE_BLEND_ALPHA;
+	}
+
 	bgfx::setVertexBuffer(0, &buffer);
 	bgfx::setTexture(0, _TextureSampler, texture, samplerflags);
-	bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A);
+	bgfx::setState(state);
 	bgfx::submit(view, _Program);
 	return(true);
 }
@@ -373,6 +384,10 @@ void Backend_Shutdown(void)
 		bgfx::destroy(_FrameTexture);
 		_FrameTexture = BGFX_INVALID_HANDLE;
 	}
+	if (bgfx::isValid(_CursorTexture)) {
+		bgfx::destroy(_CursorTexture);
+		_CursorTexture = BGFX_INVALID_HANDLE;
+	}
 	if (bgfx::isValid(_TextureSampler)) {
 		bgfx::destroy(_TextureSampler);
 		_TextureSampler = BGFX_INVALID_HANDLE;
@@ -389,6 +404,10 @@ void Backend_Shutdown(void)
 
 	_FrameWidth = 0;
 	_FrameHeight = 0;
+	_CursorWidth = 0;
+	_CursorHeight = 0;
+	_CursorHotX = 0;
+	_CursorHotY = 0;
 	_FrameUploaded = false;
 	_FramePending = false;
 	_Initialized = false;
@@ -412,6 +431,10 @@ bool Backend_Set_Frame_Size(int width, int height)
 	if (bgfx::isValid(_FrameTexture)) {
 		bgfx::destroy(_FrameTexture);
 		_FrameTexture = BGFX_INVALID_HANDLE;
+	}
+	if (bgfx::isValid(_CursorTexture)) {
+		bgfx::destroy(_CursorTexture);
+		_CursorTexture = BGFX_INVALID_HANDLE;
 	}
 
 	// bgfx names packed formats from their low bits up, so its B5G6R5 is the layout the
@@ -548,8 +571,9 @@ bool Backend_Present(void const * pixels, int pitch, int destx, int desty, int d
 	}
 
 	// Clearing the whole window is what paints the bars beside a frame that does not
-	// share the window's shape.
+	// share the window's shape. Sequential mode keeps the overlay cursor above the frame.
 	bgfx::setViewFrameBuffer(VIEW_PRESENT, BGFX_INVALID_HANDLE);
+	bgfx::setViewMode(VIEW_PRESENT, bgfx::ViewMode::Sequential);
 	bgfx::setViewClear(VIEW_PRESENT, BGFX_CLEAR_COLOR, 0x000000FF);
 	Set_View_Transform(VIEW_PRESENT, _DrawableWidth, _DrawableHeight);
 
@@ -563,6 +587,70 @@ bool Backend_Present(void const * pixels, int pitch, int destx, int desty, int d
 bool Backend_Frame_Is_Point_Sampled(void)
 {
 	return(_FramePointSampled);
+}
+
+
+void Backend_Set_Overlay_Cursor(unsigned int const * pixels, int width, int height, int hotx, int hoty)
+{
+	if (!_Initialized) {
+		return;
+	}
+
+	if (pixels == NULL || width <= 0 || height <= 0) {
+		if (bgfx::isValid(_CursorTexture)) {
+			bgfx::destroy(_CursorTexture);
+			_CursorTexture = BGFX_INVALID_HANDLE;
+		}
+		_CursorWidth = 0;
+		_CursorHeight = 0;
+		_CursorHotX = 0;
+		_CursorHotY = 0;
+		return;
+	}
+
+	size_t const count = (size_t)width * (size_t)height;
+	std::vector<unsigned int> rgba(count);
+	for (size_t index = 0; index < count; index++) {
+		unsigned int const argb = pixels[index];
+		unsigned int const a = (argb >> 24) & 0xFFU;
+		unsigned int const r = (argb >> 16) & 0xFFU;
+		unsigned int const g = (argb >> 8) & 0xFFU;
+		unsigned int const b = argb & 0xFFU;
+		rgba[index] = (a << 24) | (b << 16) | (g << 8) | r;
+	}
+
+	if (!bgfx::isValid(_CursorTexture) || _CursorWidth != width || _CursorHeight != height) {
+		if (bgfx::isValid(_CursorTexture)) {
+			bgfx::destroy(_CursorTexture);
+			_CursorTexture = BGFX_INVALID_HANDLE;
+		}
+		_CursorTexture = bgfx::createTexture2D((uint16_t)width, (uint16_t)height, false, 1,
+			bgfx::TextureFormat::RGBA8, BGFX_TEXTURE_NONE | BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP | BGFX_SAMPLER_POINT);
+		if (!bgfx::isValid(_CursorTexture)) {
+			_CursorWidth = 0;
+			_CursorHeight = 0;
+			return;
+		}
+		_CursorWidth = width;
+		_CursorHeight = height;
+	}
+
+	bgfx::updateTexture2D(_CursorTexture, 0, 0, 0, 0, (uint16_t)width, (uint16_t)height,
+		bgfx::copy(rgba.data(), (uint32_t)(count * sizeof(unsigned int))), (uint16_t)(width * sizeof(unsigned int)));
+	_CursorHotX = hotx;
+	_CursorHotY = hoty;
+}
+
+
+void Backend_Draw_Overlay_Cursor(int x, int y)
+{
+	if (!_Initialized || !_FramePending || !bgfx::isValid(_CursorTexture) || _CursorWidth <= 0 || _CursorHeight <= 0) {
+		return;
+	}
+
+	Submit_Quad(VIEW_PRESENT, _CursorTexture, (float)(x - _CursorHotX), (float)(y - _CursorHotY),
+		(float)_CursorWidth, (float)_CursorHeight,
+		BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP | BGFX_SAMPLER_POINT, false, true);
 }
 
 

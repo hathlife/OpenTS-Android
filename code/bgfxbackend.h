@@ -36,6 +36,8 @@ bool Backend_Set_Frame_Size(int width, int height);
 void Backend_On_Resize(int drawablewidth, int drawableheight);
 
 bool Backend_Present(void const * pixels, int pitch, int destx, int desty, int destwidth, int destheight, BackendScaleMode mode);
+void Backend_Set_Overlay_Cursor(unsigned int const * pixels, int width, int height, int hotx, int hoty);
+void Backend_Draw_Overlay_Cursor(int x, int y);
 void Backend_End_Frame(void);
 
 void Backend_Build_Ortho_Projection(float * result, int width, int height);

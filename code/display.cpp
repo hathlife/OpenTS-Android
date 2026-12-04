@@ -131,6 +131,7 @@
 #include "queue.h"
 #include "rules.h"
 #include "savestream.h"
+#include "sdl/penmap.h"
 #include "session.h"
 #include "smudtype.h"
 #include "sidebar.h"
@@ -290,6 +291,7 @@ void DisplayClass::Init_Clear(void)
 	PendingHouse = HOUSE_NONE;
 	HoverObject = NULL;
 	CursorSize = 0;
+	Pen_Set_Cursor_Suppressed(false);
 	IsTargettingMode = SUPER_NONE;
 	IsRepairMode = false;
 	IsRubberBand = false;
@@ -468,6 +470,7 @@ void DisplayClass::Set_Cursor_Shape(Cell const * list)
 	} else {
 		CursorSize = 0;
 	}
+	Pen_Set_Cursor_Suppressed(CursorSize != NULL);
 }
 
 

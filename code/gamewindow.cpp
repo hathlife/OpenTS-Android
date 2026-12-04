@@ -26,6 +26,7 @@
 #include "misc.h"
 #include "movies.h"
 #include "queue.h"
+#include "sdl/penmap.h"
 #include "sdl/sdlwindow.h"
 #include "session.h"
 #include "ui/rml/rmltexture.h"
@@ -273,6 +274,11 @@ void Game_Window_Handle_Event(WindowEvent const & event)
 	// Windows asked for the pointer on every mouse move; SDL leaves choosing it to the game.
 	if (event.Type == WINDOW_EVENT_MOUSE_MOVE || event.Type == WINDOW_EVENT_FOCUS_GAINED) {
 		Update_Cursor();
+#if defined(__ANDROID__)
+		if (ScenarioActive && !Movie_Is_Playing() && !UIShell.Screen_Shown() && Pen_Cursor_Visible()) {
+			Video_Mark_Overlay_Dirty();
+		}
+#endif
 	}
 }
 
