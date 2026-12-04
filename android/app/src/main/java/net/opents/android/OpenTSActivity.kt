@@ -10,9 +10,15 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Looper
 import android.provider.DocumentsContract
 import android.util.Log
+import android.view.InputDevice
+import android.view.MotionEvent
+import android.view.PointerIcon
+import android.view.View
 import org.libsdl.app.SDLActivity
+import org.libsdl.app.SDLSurface
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -33,6 +39,117 @@ class OpenTSActivity : SDLActivity() {
     private var copyCancelled = false
     private val copyActive = AtomicBoolean(false)
     private var pencilReceiver: BroadcastReceiver? = null
+    @Volatile
+    private var suppressStylusPointer = false
+    @Volatile
+    private var stylusActive = false
+    private var openTSSurface: OpenTSSurface? = null
+
+    /**
+     * Surface subclass that suppresses Android's OS PointerIcon for stylus devices (including
+     * external indirect tablets such as Wacom Intuos) while the engine renders its own in-game
+     * overlay cursor, and marshals SDL's setPointerIcon calls onto the UI thread.
+     */
+    private inner class OpenTSSurface(context: Context) : SDLSurface(context) {
+        private val nullIcon: PointerIcon = PointerIcon.getSystemIcon(context, PointerIcon.TYPE_NULL)
+        private var lastRequestedIcon: PointerIcon? = null
+
+        private fun isStylus(event: MotionEvent, pointerIndex: Int = -1): Boolean {
+            if (event.isFromSource(InputDevice.SOURCE_STYLUS)) {
+                return true
+            }
+            if (pointerIndex in 0 until event.pointerCount) {
+                val tool = event.getToolType(pointerIndex)
+                return tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER
+            }
+            for (i in 0 until event.pointerCount) {
+                val tool = event.getToolType(i)
+                if (tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        private fun isPhysicalMouse(event: MotionEvent): Boolean {
+            if (event.isFromSource(InputDevice.SOURCE_STYLUS) || event.pointerCount == 0) {
+                return false
+            }
+            return event.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE
+        }
+
+        private fun noteInputSource(event: MotionEvent) {
+            if (isStylus(event)) {
+                if (!stylusActive) {
+                    stylusActive = true
+                    syncStylusPointerIcon()
+                }
+            } else if (isPhysicalMouse(event)) {
+                if (stylusActive) {
+                    stylusActive = false
+                    syncStylusPointerIcon()
+                }
+            }
+        }
+
+        override fun onTouch(v: View, event: MotionEvent): Boolean {
+            noteInputSource(event)
+            return super.onTouch(v, event)
+        }
+
+        override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+            noteInputSource(event)
+            return super.dispatchGenericMotionEvent(event)
+        }
+
+        override fun onResolvePointerIcon(event: MotionEvent, pointerIndex: Int): PointerIcon? {
+            noteInputSource(event)
+            if (suppressStylusPointer && (stylusActive || isStylus(event, pointerIndex))) {
+                return nullIcon
+            }
+            return super.onResolvePointerIcon(event, pointerIndex)
+        }
+
+        override fun setPointerIcon(pointerIcon: PointerIcon?) {
+            val apply = Runnable {
+                lastRequestedIcon = pointerIcon
+                val hide = suppressStylusPointer && stylusActive
+                super.setPointerIcon(if (hide) nullIcon else pointerIcon)
+            }
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                apply.run()
+            } else {
+                post(apply)
+            }
+        }
+
+        fun applyPointerSuppression(hide: Boolean) {
+            super.setPointerIcon(if (hide) nullIcon else lastRequestedIcon)
+        }
+    }
+
+    override fun createSDLSurface(context: Context): SDLSurface {
+        val surface = OpenTSSurface(context)
+        openTSSurface = surface
+        return surface
+    }
+
+    /**
+     * Called from the engine via JNI when entering or leaving battle so Android's system pointer
+     * icon does not flash over the engine's bgfx pen cursor on external drawing tablets.
+     */
+    fun setSuppressStylusPointer(suppress: Boolean) {
+        suppressStylusPointer = suppress
+        runOnUiThread { syncStylusPointerIcon() }
+    }
+
+    private fun syncStylusPointerIcon() {
+        val hide = suppressStylusPointer && stylusActive
+        val containerIcon = if (hide) PointerIcon.getSystemIcon(this, PointerIcon.TYPE_NULL) else null
+        openTSSurface?.applyPointerSuppression(hide)
+        mLayout?.pointerIcon = containerIcon
+        window?.decorView?.pointerIcon = containerIcon
+    }
 
     /**
      * Registers for the ColorOS pencil's double click while the activity is in the foreground.

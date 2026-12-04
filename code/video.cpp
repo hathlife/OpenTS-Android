@@ -568,6 +568,8 @@ static void Present(void)
 			_FrameUploadCount++;
 		}
 #if defined(__ANDROID__)
+		bool const battle_active = ScenarioActive && !Movie_Is_Playing() && !UIShell.Screen_Shown();
+		Main_Window_Set_Suppress_Stylus_Pointer(battle_active);
 		bool const draw_cursor = Should_Draw_Pen_Cursor();
 		_LastPenCursorDrawn = draw_cursor;
 		if (draw_cursor) {
@@ -632,6 +634,8 @@ void Video_Present(void)
 void Video_Present_If_Dirty(void)
 {
 #if defined(__ANDROID__)
+	bool const battle_active = ScenarioActive && !Movie_Is_Playing() && !UIShell.Screen_Shown();
+	Main_Window_Set_Suppress_Stylus_Pointer(battle_active);
 	bool const want_cursor = Should_Draw_Pen_Cursor();
 	if (want_cursor != _LastPenCursorDrawn) {
 		_Dirty.Mark_Overlay();

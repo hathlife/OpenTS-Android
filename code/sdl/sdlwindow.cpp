@@ -21,6 +21,9 @@
 #include "win.h"
 #include <commctrl.h>
 #endif
+#if defined(__ANDROID__)
+#include <jni.h>
+#endif
 
 #define SDL_MAIN_HANDLED
 #include <SDL3/SDL.h>
@@ -57,6 +60,9 @@ Uint32 _CaptureCancelled = 0;
 Uint32 _ModalLoopEnded = 0;
 #if !defined(_WIN32)
 bool _RepaintRequested = false;
+#endif
+#if defined(__ANDROID__)
+bool _SuppressStylusPointer = false;
 #endif
 #if defined(__APPLE__)
 int System_Double_Click_Ms(void)
@@ -999,6 +1005,36 @@ void Main_Window_Set_Cursor(SDL_Cursor * cursor)
 
 	SDL_SetCursor(cursor);
 	SDL_ShowCursor();
+}
+
+
+void Main_Window_Set_Suppress_Stylus_Pointer(bool suppress)
+{
+#if defined(__ANDROID__)
+	if (!_Started || _SuppressStylusPointer == suppress) {
+		return;
+	}
+
+	JNIEnv * env = static_cast<JNIEnv *>(SDL_GetAndroidJNIEnv());
+	jobject activity = static_cast<jobject>(SDL_GetAndroidActivity());
+	if (env == nullptr || activity == nullptr) {
+		return;
+	}
+
+	jclass activityclass = env->GetObjectClass(activity);
+	if (activityclass != nullptr) {
+		jmethodID method = env->GetMethodID(activityclass, "setSuppressStylusPointer", "(Z)V");
+		if (method != nullptr) {
+			env->CallVoidMethod(activity, method, suppress ? JNI_TRUE : JNI_FALSE);
+			_SuppressStylusPointer = suppress;
+		}
+		env->DeleteLocalRef(activityclass);
+	}
+
+	env->DeleteLocalRef(activity);
+#else
+	(void)suppress;
+#endif
 }
 
 

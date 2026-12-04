@@ -98,6 +98,10 @@ void Main_Window_Destroy_Cursor(SDL_Cursor * cursor);
 // Shows the cursor over the main window, or hides the pointer there when cursor is NULL.
 void Main_Window_Set_Cursor(SDL_Cursor * cursor);
 
+// Suppresses the OS pointer icon for stylus devices on Android while the game draws its
+// own overlay cursor (or hides it during building placement).
+void Main_Window_Set_Suppress_Stylus_Pointer(bool suppress);
+
 // UI_CURSOR_ARROW is the arrow set by Main_Window_Set_Arrow, or the system's. The SDL layer owns
 // these cursors and frees them in Main_Window_Destroy; do not destroy one.
 SDL_Cursor * Main_Window_System_Cursor(UICursor shape);
