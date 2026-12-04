@@ -45,6 +45,7 @@ cmake_install.cmake
 !.vscode/launch.json
 !.vscode/settings.json
 !.vscode/c_cpp_properties.clang.example.json
+!.vscode/c_cpp_properties.android.example.json
 .history/
 /.cache/
 /.clangd

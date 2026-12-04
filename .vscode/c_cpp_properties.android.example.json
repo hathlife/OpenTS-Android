@@ -1,0 +1,57 @@
+{
+    "env": {
+        "ANDROID_NDK_VERSION": "28.2.13676358",
+        "ANDROID_NDK_DIR": "${env:ANDROID_HOME}/ndk/${ANDROID_NDK_VERSION}",
+        "ANDROID_NDK_BIN": "${ANDROID_NDK_DIR}/toolchains/llvm/prebuilt/windows-x86_64/bin",
+        "ANDROID_SYSROOT": "${ANDROID_NDK_DIR}/toolchains/llvm/prebuilt/windows-x86_64/sysroot",
+        "ANDROID_BUILD_DIR": "${workspaceFolder}/build/android",
+        "ANDROID_INCLUDE_PATH": [
+            "${workspaceFolder}/code",
+            "${workspaceFolder}/code/vqalib",
+            "${ANDROID_BUILD_DIR}/generated",
+            "${workspaceFolder}/thirdparty/bgfx.cmake/bgfx/include",
+            "${workspaceFolder}/thirdparty/bgfx.cmake/bx/include",
+            "${workspaceFolder}/thirdparty/bgfx.cmake/bx/3rdparty",
+            "${workspaceFolder}/thirdparty/bgfx.cmake/bx/include/compat/linux",
+            "${workspaceFolder}/thirdparty/bgfx.cmake/bimg/include",
+            "${workspaceFolder}/thirdparty/miniaudio",
+            "${workspaceFolder}/thirdparty/lzo/include",
+            "${workspaceFolder}/thirdparty/RmlUi/Include",
+            "${workspaceFolder}/thirdparty/imgui",
+            "${workspaceFolder}/thirdparty/SDL/include",
+            "${ANDROID_SYSROOT}/usr/include",
+            "${ANDROID_SYSROOT}/usr/include/aarch64-linux-android",
+            "${ANDROID_SYSROOT}/usr/include/c++/v1"
+        ],
+        "ANDROID_DEFINES": [
+            "ANDROID",
+            "__ANDROID__",
+            "__aarch64__",
+            "_FORTIFY_SOURCE=2",
+            "NOMINMAX"
+        ]
+    },
+    "configurations": [
+        {
+            "name": "Android arm64 (compile database)",
+            "configurationProvider": "",
+            "compileCommands": "${ANDROID_BUILD_DIR}/compile_commands.json",
+            "compilerPath": "${ANDROID_NDK_BIN}/clang++.exe",
+            "intelliSenseMode": "linux-clang-arm64",
+            "cStandard": "c17",
+            "cppStandard": "c++20"
+        },
+        {
+            "name": "Android arm64 (paths)",
+            "configurationProvider": "",
+            "compilerPath": "${ANDROID_NDK_BIN}/clang++.exe",
+            "compilerArgs": ["--target=aarch64-none-linux-android26"],
+            "intelliSenseMode": "linux-clang-arm64",
+            "cStandard": "c17",
+            "cppStandard": "c++20",
+            "includePath": ["${ANDROID_INCLUDE_PATH}"],
+            "defines": ["${ANDROID_DEFINES}", "NDEBUG"]
+        }
+    ],
+    "version": 4
+}
