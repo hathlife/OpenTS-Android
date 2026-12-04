@@ -1,16 +1,11 @@
 {
-    // Copy this file to c_cpp_properties.json and launch VS Code from a Visual Studio
-    // Developer Command Prompt so the selected toolset and SDK are available.
     "env": {
-        // LLVM installed with its default Windows installer location.
         "CLANG_CL_PATH": "${env:ProgramFiles}/LLVM/bin/clang-cl.exe",
         "MSVC_TOOLS_DIR": "${env:VCToolsInstallDir}",
         "WINDOWS_SDK_INCLUDE_DIR": "${env:WindowsSdkDir}/Include/${env:WindowsSDKVersion}",
-        // Set this to the CMake binary directory used for the clang-cl build.
         "CLANG_BUILD_DIR": "${workspaceFolder}/build/clang-cl",
         "CLANG_COMPILER_ARGS": [
             "--target=i686-pc-windows-msvc",
-            // Match the 14.44 MSVC toolset; update both together.
             "/clang:-fms-compatibility-version=19.44"
         ],
         "CLANG_INCLUDE_PATH": [
@@ -38,7 +33,6 @@
     "configurations": [
         {
             "name": "Win32 clang-cl Debug",
-            // Do not let the workspace's Visual Studio CMake provider override this configuration.
             "configurationProvider": "",
             "compilerPath": "${CLANG_CL_PATH}",
             "compilerArgs": ["${CLANG_COMPILER_ARGS}"],
@@ -50,7 +44,6 @@
         },
         {
             "name": "Win32 clang-cl Release",
-            // Do not let the workspace's Visual Studio CMake provider override this configuration.
             "configurationProvider": "",
             "compilerPath": "${CLANG_CL_PATH}",
             "compilerArgs": ["${CLANG_COMPILER_ARGS}"],
@@ -62,7 +55,6 @@
         },
         {
             "name": "Win32 clang-cl compilation database",
-            // Configure the clang-cl Ninja build before selecting this configuration.
             "configurationProvider": "",
             "compileCommands": "${CLANG_BUILD_DIR}/compile_commands.json",
             "intelliSenseMode": "windows-clang-x86",
