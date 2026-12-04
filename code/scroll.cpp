@@ -48,6 +48,8 @@
 #include "cell.h"
 #include "dbgprint.h"
 #include "gametime.h"
+#include "sdl/penmap.h"
+#include "sdl/touchmap.h"
 #include "goptions.h"
 #include "house.h"
 #include "incdec.h"
@@ -564,7 +566,7 @@ void ScrollClass::Scroll_AI(void)
 			} else {
 				HoverObject = NULL;
 			}
-			if (Options.AutoScroll && !Debug_Map) {
+			if (Options.AutoScroll && !Debug_Map && !Touch_Pan_Active() && !Pen_Pan_Active()) {
 				Scroll_Edge(point);
 			}
 		}

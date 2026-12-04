@@ -8,6 +8,8 @@ opents_add_test(SDLWindow
         sdl/sdlevents.cpp
         sdl/sdlinput.cpp
         sdl/sdlkeys.cpp
+        sdl/penmap.cpp
+        sdl/touchmap.cpp
         utf8.cpp
     DEFINITIONS WIN32 _WINDOWS NOMINMAX
     LIBRARIES SDL3::SDL3-static comctl32

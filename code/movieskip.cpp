@@ -33,6 +33,7 @@
 #include "timer.h"
 
 #if defined(__ANDROID__)
+#include "sdl/penmap.h"
 #include "sdl/touchmap.h"
 #endif
 
@@ -184,7 +185,7 @@ namespace MovieSkip
 #if defined(__ANDROID__)
 		// The contact that opened the screen may still be down; only a fresh press on the
 		// running film ends it.
-		State.TouchWasDown = Touch_Button_Down(SDL_BUTTON_LEFT);
+		State.TouchWasDown = Touch_Button_Down(SDL_BUTTON_LEFT) || Pen_Button_Down(SDL_BUTTON_LEFT);
 #endif
 
 		if (!Is_Network_Game()) {
@@ -238,10 +239,10 @@ namespace MovieSkip
 		}
 
 #if defined(__ANDROID__)
-		// A touchscreen offers no Escape key, so a contact ends the film the way the key does.
-		// A mouse the player plugged in keeps to the desktop rule, and EVA's own transmission
-		// is left to play out.
-		bool const touch = Touch_Button_Down(SDL_BUTTON_LEFT);
+		// A touchscreen offers no Escape key, so a finger or pen contact ends the film the way
+		// the key does. A mouse the player plugged in keeps to the desktop rule, and EVA's own
+		// transmission is left to play out.
+		bool const touch = Touch_Button_Down(SDL_BUTTON_LEFT) || Pen_Button_Down(SDL_BUTTON_LEFT);
 		if (!escape && !State.IsEva && touch && !State.TouchWasDown) {
 			DebugString("Movie skip: a touch ends the film.\n");
 			escape = true;

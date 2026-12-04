@@ -44,6 +44,7 @@
 #include "launcher.h"
 #include "logic.h"
 #include "misc.h"
+#include "movies.h"
 #include "mpscore.h"
 #include "mpu.h"
 #include "msgbox.h"
@@ -57,6 +58,7 @@
 #include "savemgr.h"
 #include "scenario.h"
 #include "scheme.h"
+#include "sdl/penmap.h"
 #include "sdl/touchmap.h"
 #include "session.h"
 #include "statehash.h"
@@ -71,6 +73,7 @@
 #include "ui/uienginehost.h"
 #include "ui/uishell.h"
 #include "video.h"
+#include "vidscale.h"
 
 #include "bench.hh"
 #include "special.hh"
@@ -258,29 +261,46 @@ bool Main_Loop(void)
 
 	//Mono_Set_Cursor(0,0);
 
-#if defined(__ANDROID__)
-	// A two-finger pan moves the view directly. Feeding it to the game as mouse input would
-	// end in a right click, because that is what a right-drag release means.
+	// A pan moves the view directly. Feeding it to the game as mouse input would end in a
+	// right click, because that is what a right-drag release means. Two contacts ask for it
+	// with their motion, and a pen's barrel button or assist gesture with its own.
 	{
+		static double pan_remainder_x = 0.0;
+		static double pan_remainder_y = 0.0;
+
 		TouchPan pan;
+		bool const can_pan = GameActive && GameInFocus && ScenarioActive
+			&& !Movie_Is_Playing() && !UIShell.Screen_Shown() && SpecialDialog == SDLG_NONE;
 		if (Touch_Take_Pan(pan)) {
-			if (pan.X < 0) {
-				int distance = -pan.X;
-				Map.Scroll_Map(FACING_W, distance, true);
-			} else if (pan.X > 0) {
-				int distance = pan.X;
-				Map.Scroll_Map(FACING_E, distance, true);
+			if (can_pan) {
+				// The pan is measured on screen, so it shrinks with the frame the same way the
+				// picture does; carrying the fractional remainder keeps slow drags smooth.
+				Point2D delta(pan.X, pan.Y);
+				Window_Delta_To_Game(delta, pan_remainder_x, pan_remainder_y);
+
+				if (delta.X < 0) {
+					int distance = -delta.X;
+					Map.Scroll_Map(FACING_W, distance, true);
+				} else if (delta.X > 0) {
+					int distance = delta.X;
+					Map.Scroll_Map(FACING_E, distance, true);
+				}
+				if (delta.Y < 0) {
+					int distance = -delta.Y;
+					Map.Scroll_Map(FACING_N, distance, true);
+				} else if (delta.Y > 0) {
+					int distance = delta.Y;
+					Map.Scroll_Map(FACING_S, distance, true);
+				}
+			} else {
+				pan_remainder_x = 0.0;
+				pan_remainder_y = 0.0;
 			}
-			if (pan.Y < 0) {
-				int distance = -pan.Y;
-				Map.Scroll_Map(FACING_N, distance, true);
-			} else if (pan.Y > 0) {
-				int distance = pan.Y;
-				Map.Scroll_Map(FACING_S, distance, true);
-			}
+		} else if (!can_pan || (!Touch_Pan_Active() && !Pen_Pan_Active())) {
+			pan_remainder_x = 0.0;
+			pan_remainder_y = 0.0;
 		}
 	}
-#endif
 
 	if (!GameActive) {return(!GameActive);}
 

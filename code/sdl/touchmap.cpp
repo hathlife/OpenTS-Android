@@ -86,6 +86,7 @@ struct Mapper
 	float PointerX = 0.0f;
 	float PointerY = 0.0f;
 	bool HasPointer = false;
+	Uint64 LastActivity = 0;
 	bool LeftDown = false;
 	bool RightDown = false;
 	Uint64 LeftPressedAt = 0;
@@ -105,6 +106,9 @@ struct Mapper
 	Uint64 ReleaseAt = 0;
 	bool PanPending = false;
 	bool Panning = false;
+
+	// A pen that owns the gesture makes the contacts it also reports meaningless.
+	bool IgnoringContacts = false;
 };
 
 Mapper MapperState;
@@ -204,6 +208,7 @@ void Emit_Motion(void (*sink)(SDL_Event const &), float x, float y)
 	MapperState.PointerX = x;
 	MapperState.PointerY = y;
 	MapperState.HasPointer = true;
+	MapperState.LastActivity = SDL_GetTicks();
 
 	SDL_Event event;
 	SDL_zero(event);
@@ -230,6 +235,7 @@ void Emit_Button(void (*sink)(SDL_Event const &), float x, float y, Uint8 button
 	MapperState.PointerX = x;
 	MapperState.PointerY = y;
 	MapperState.HasPointer = true;
+	MapperState.LastActivity = SDL_GetTicks();
 
 	if (button == SDL_BUTTON_LEFT) {
 		MapperState.LeftDown = down;
@@ -501,6 +507,10 @@ void Touch_Handle_Event(Uint32 type, SDL_FingerID fingerid, float x, float y,
 		return;
 	}
 
+	if (MapperState.IgnoringContacts) {
+		return;
+	}
+
 	float const px = x * (float)width;
 	float const py = y * (float)height;
 
@@ -571,6 +581,46 @@ bool Touch_Take_Pan(TouchPan & pan)
 	return(true);
 }
 
+
+void Touch_Add_Pan(int dx, int dy)
+{
+	if (dx == 0 && dy == 0) {
+		return;
+	}
+
+	MapperState.PanX += dx;
+	MapperState.PanY += dy;
+	MapperState.PanPending = true;
+}
+
+
+void Touch_Ignore_Contacts(bool ignore)
+{
+	if (ignore == MapperState.IgnoringContacts) {
+		return;
+	}
+
+	// Preserve any pan already queued for this frame (for example from a pen stroke
+	// that ended in the same pump pass) and the last reported touch pointer position.
+	int const panx = MapperState.PanX;
+	int const pany = MapperState.PanY;
+	bool const panpending = MapperState.PanPending;
+	float const pointerx = MapperState.PointerX;
+	float const pointery = MapperState.PointerY;
+	bool const haspointer = MapperState.HasPointer;
+	Uint64 const lastactivity = MapperState.LastActivity;
+
+	Touch_Reset();
+	MapperState.IgnoringContacts = ignore;
+	MapperState.PanX = panx;
+	MapperState.PanY = pany;
+	MapperState.PanPending = panpending;
+	MapperState.PointerX = pointerx;
+	MapperState.PointerY = pointery;
+	MapperState.HasPointer = haspointer;
+	MapperState.LastActivity = lastactivity;
+}
+
 bool Touch_Pan_Active(void)
 {
 	return(MapperState.Panning);
@@ -585,6 +635,11 @@ bool Touch_Pointer_Position(int & x, int & y)
 	x = (int)std::lround(MapperState.PointerX);
 	y = (int)std::lround(MapperState.PointerY);
 	return(true);
+}
+
+Uint64 Touch_Last_Activity(void)
+{
+	return(MapperState.LastActivity);
 }
 
 bool Touch_Button_Down(Uint8 button)

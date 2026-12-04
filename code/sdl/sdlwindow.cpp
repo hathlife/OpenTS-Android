@@ -15,6 +15,7 @@
 #include "sdl/sdlevents.h"
 #include "sdl/sdlinput.h"
 #include "sdl/sdlkeys.h"
+#include "sdl/penmap.h"
 #include "sdl/touchmap.h"
 #if defined(_WIN32)
 #include "win.h"
@@ -139,9 +140,11 @@ void Set_Hints(void)
 	// macOS has no system double-click distance. 2 is the Windows default.
 	Set_Hint(SDL_HINT_MOUSE_DOUBLE_CLICK_RADIUS, 2);
 #elif defined(__ANDROID__)
-	// The touch mapper below issues the mouse events each contact means. SDL's own
-	// translation would click the left button on every contact and defeat it.
+	// The touch and pen mappers below issue the mouse events each contact means. SDL's own
+	// translations would click the left button on every contact and defeat them.
 	Set_Hint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
+	Set_Hint(SDL_HINT_PEN_TOUCH_EVENTS, "0");
+	Set_Hint(SDL_HINT_PEN_MOUSE_EVENTS, "0");
 	Set_Hint(SDL_HINT_MOUSE_DOUBLE_CLICK_TIME, 500);
 	Set_Hint(SDL_HINT_MOUSE_DOUBLE_CLICK_RADIUS, 2);
 #endif
@@ -180,6 +183,20 @@ float Pixel_Density(void)
 }
 
 
+float Display_Scale(void)
+{
+	if (_Window == nullptr) {
+		return(1.0f);
+	}
+
+	float scale = SDL_GetDisplayContentScale(SDL_GetDisplayForWindow(_Window));
+	if (!(scale > 0.0f)) {
+		scale = SDL_GetWindowDisplayScale(_Window);
+	}
+	return(scale > 0.0f ? scale : 1.0f);
+}
+
+
 // On macOS the size is already the window's point size. Elsewhere it is a pixel size.
 static int Client_Points(int size)
 {
@@ -196,6 +213,7 @@ void Dispatch(WindowEvent const & event)
 	if (event.Type == WINDOW_EVENT_FOCUS_LOST) {
 		// A release that never arrives would leave a contact tracked for ever.
 		Touch_Reset();
+		Pen_Reset();
 	}
 
 	if (event.Type == WINDOW_EVENT_FOCUS_GAINED) {
@@ -724,11 +742,22 @@ void Main_Window_Pump_Events(void)
 
 #if defined(__ANDROID__)
 	Touch_Tick(SDL_GetTicks(), &Handle_SDL_Event);
+	Pen_Tick(&Handle_SDL_Event);
 #endif
 
 	SDL_Event sdlevent;
 	while (SDL_PollEvent(&sdlevent)) {
 #if defined(__ANDROID__)
+		// The pen mapper translates tip contacts, long presses, and side-button/assist pans
+		// into mouse events and view panning. Axis updates carry no cursor or button change.
+		if (sdlevent.type >= SDL_EVENT_PEN_PROXIMITY_IN && sdlevent.type <= SDL_EVENT_PEN_AXIS) {
+			if (sdlevent.type == SDL_EVENT_PEN_AXIS) {
+				continue;
+			}
+			if (Pen_Handle_Event(sdlevent, Pixel_Density(), Display_Scale(), &Handle_SDL_Event)) {
+				continue;
+			}
+		}
 		if (sdlevent.type == SDL_EVENT_FINGER_DOWN
 			|| sdlevent.type == SDL_EVENT_FINGER_MOTION
 			|| sdlevent.type == SDL_EVENT_FINGER_UP
@@ -827,10 +856,22 @@ static bool Main_Window_Cursor_Position_System(int & x, int & y);
 bool Main_Window_Cursor_Position(int & x, int & y)
 {
 #if defined(__ANDROID__)
-	// There is no system pointer to ask: the touch layer is the pointer.
+	// There is no system pointer to ask: the touch and pen mappers are the pointer.
+	// Whichever device reported an event most recently owns the cursor position.
 	int touchx = 0;
 	int touchy = 0;
-	if (Touch_Pointer_Position(touchx, touchy)) {
+	bool const hastouch = Touch_Pointer_Position(touchx, touchy);
+	int penx = 0;
+	int peny = 0;
+	bool const haspen = Pen_Pointer_Position(penx, peny);
+
+	if (haspen && (!hastouch || Pen_Last_Activity() >= Touch_Last_Activity())) {
+		float const density = Pixel_Density();
+		x = (int)std::lround(penx / density);
+		y = (int)std::lround(peny / density);
+		return(true);
+	}
+	if (hastouch) {
 		float const density = Pixel_Density();
 		x = (int)std::lround(touchx / density);
 		y = (int)std::lround(touchy / density);
@@ -876,12 +917,12 @@ void Main_Window_Warp_Cursor(int x, int y)
 bool Main_Window_Key_Down(int virtualkey)
 {
 #if defined(__ANDROID__)
-	// The buttons the touch layer synthesizes are the only ones there are.
+	// The buttons the touch and pen mappers synthesize are the only ones there are.
 	if (virtualkey == VK_LBUTTON) {
-		return(Touch_Button_Down(SDL_BUTTON_LEFT));
+		return(Touch_Button_Down(SDL_BUTTON_LEFT) || Pen_Button_Down(SDL_BUTTON_LEFT));
 	}
 	if (virtualkey == VK_RBUTTON) {
-		return(Touch_Button_Down(SDL_BUTTON_RIGHT));
+		return(Touch_Button_Down(SDL_BUTTON_RIGHT) || Pen_Button_Down(SDL_BUTTON_RIGHT));
 	}
 #endif
 

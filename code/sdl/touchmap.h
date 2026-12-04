@@ -62,6 +62,18 @@ void Touch_Handle_Event(Uint32 type, SDL_FingerID fingerid, float x, float y,
 	Uint64 timestamp, int width, int height, void (*sink)(SDL_Event const &));
 
 /// <summary>
+/// Adds view motion asked for by something other than a contact, such as a pen's side button.
+/// The caller passes window pixels; Touch_Take_Pan reports it like a pan of its own.
+/// </summary>
+void Touch_Add_Pan(int dx, int dy);
+
+/// <summary>
+/// Whether contacts are dropped because another device, such as a pen, owns the gesture.
+/// Turning it on clears whatever was tracked, so nothing half-finished turns into a click.
+/// </summary>
+void Touch_Ignore_Contacts(bool ignore);
+
+/// <summary>
 /// Releases a press whose hold has elapsed. The event pump calls this every pass, so a click
 /// lasts long enough for the game to sample it.
 /// </summary>
@@ -84,6 +96,11 @@ bool Touch_Pan_Active(void);
 /// </summary>
 /// <returns>bool; False before the first contact.</returns>
 bool Touch_Pointer_Position(int & x, int & y);
+
+/// <summary>
+/// Timestamp in SDL ticks of the most recent synthetic pointer event from touch, or 0 if none.
+/// </summary>
+Uint64 Touch_Last_Activity(void);
 
 /// <summary>
 /// Whether the given mouse button is held by the touch layer.

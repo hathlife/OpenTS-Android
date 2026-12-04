@@ -21,4 +21,8 @@ bool Video_Scaling_Active(void);
 void Window_Point_To_Game(Point2D & point);
 void Game_Point_To_Window(Point2D & point);
 
+// Converts a distance measured in the window into the same distance in the frame.
+void Window_Delta_To_Game(Point2D & delta);
+void Window_Delta_To_Game(Point2D & delta, double & remainder_x, double & remainder_y);
+
 void Clamp_To_Game(Point2D & point);

@@ -2,9 +2,13 @@ package net.opents.android
 
 import android.app.Activity
 import android.app.ActivityManager
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.DocumentsContract
 import android.util.Log
@@ -28,6 +32,54 @@ class OpenTSActivity : SDLActivity() {
     @Volatile
     private var copyCancelled = false
     private val copyActive = AtomicBoolean(false)
+    private var pencilReceiver: BroadcastReceiver? = null
+
+    /**
+     * Registers for the ColorOS pencil's double click while the activity is in the foreground.
+     * The pen reports no button of its own, so this broadcast is the only notice that the next
+     * contacts should pan the view. Passing the OEM receiver permission as broadcastPermission
+     * has been verified to receive ColorOS ipemanager broadcasts while requiring the same
+     * permission on the sender side.
+     */
+    private fun registerPencilReceiver() {
+        if (mBrokenLibraries || pencilReceiver != null) {
+            return
+        }
+
+        val action = "com.oplus.ipemanager.action.PENCIL_DOUBLE_CLICK"
+        val permission = "com.oplus.ipemanager.permission.receiver.DOUBLE_CLICK"
+        val listener = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (!mBrokenLibraries && intent?.action == action) {
+                    Log.i(TAG, "pencil double click")
+                    nativePencilAssist()
+                }
+            }
+        }
+
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(listener, IntentFilter(action), permission, null, Context.RECEIVER_EXPORTED)
+            } else {
+                @Suppress("UnspecifiedRegisterReceiverFlag")
+                registerReceiver(listener, IntentFilter(action), permission, null)
+            }
+            pencilReceiver = listener
+        } catch (error: SecurityException) {
+            Log.w(TAG, "pencil double-click receiver unavailable: ${error.message}")
+        }
+    }
+
+    private fun unregisterPencilReceiver() {
+        pencilReceiver?.let {
+            try {
+                unregisterReceiver(it)
+            } catch (error: IllegalArgumentException) {
+                Log.w(TAG, "pencil receiver was already gone: ${error.message}")
+            }
+            pencilReceiver = null
+        }
+    }
 
     /**
      * Opens the system folder picker so the player can point at a game installation. The
@@ -269,6 +321,21 @@ class OpenTSActivity : SDLActivity() {
         setTaskIcon()
     }
 
+    override fun onResume() {
+        super.onResume()
+        registerPencilReceiver()
+    }
+
+    override fun onPause() {
+        unregisterPencilReceiver()
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        unregisterPencilReceiver()
+        super.onDestroy()
+    }
+
     /**
      * Names the entry in the task switcher: its icon is the launcher's, taken from the same
      * artwork the window icon uses, so the card does not fall back to the system default.
@@ -367,6 +434,9 @@ class OpenTSActivity : SDLActivity() {
 
         /** Hands the chosen folder back to the engine, or null when the player cancelled. */
         @JvmStatic external fun nativeFolderPicked(uri: String?)
+
+        /** Reports the ColorOS pencil's double click, so the next contact pans the view. */
+        @JvmStatic external fun nativePencilAssist()
 
         /** Reports bytes copied so far and the total byte count when known (0 when unknown). */
         @JvmStatic external fun nativeCopyProgress(done: Long, total: Long)

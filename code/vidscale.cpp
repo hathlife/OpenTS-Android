@@ -62,6 +62,41 @@ void Game_Point_To_Window(Point2D & point)
 
 
 /// <summary>
+/// Converts a distance measured in the window into the same distance in the frame.
+/// The view pans by the frame distance it was dragged, whatever the frame is scaled to.
+/// </summary>
+/// <param name="delta">The distance to convert in place.</param>
+void Window_Delta_To_Game(Point2D & delta)
+{
+	VideoScaleInfo const & scale = Video_Get_Scale_Info();
+
+	if (scale.DestWidth > 0 && scale.DestHeight > 0) {
+		delta.X = (int)std::lround(delta.X * (double)scale.GameWidth / (double)scale.DestWidth);
+		delta.Y = (int)std::lround(delta.Y * (double)scale.GameHeight / (double)scale.DestHeight);
+	}
+}
+
+
+/// <summary>
+/// Converts a distance measured in the window into the same distance in the frame, carrying
+/// fractional frame pixels across calls so slow drags at high scale ratios never round to zero.
+/// </summary>
+void Window_Delta_To_Game(Point2D & delta, double & remainder_x, double & remainder_y)
+{
+	VideoScaleInfo const & scale = Video_Get_Scale_Info();
+
+	if (scale.DestWidth > 0 && scale.DestHeight > 0) {
+		double const scaled_x = delta.X * (double)scale.GameWidth / (double)scale.DestWidth + remainder_x;
+		double const scaled_y = delta.Y * (double)scale.GameHeight / (double)scale.DestHeight + remainder_y;
+		delta.X = (int)std::trunc(scaled_x);
+		delta.Y = (int)std::trunc(scaled_y);
+		remainder_x = scaled_x - (double)delta.X;
+		remainder_y = scaled_y - (double)delta.Y;
+	}
+}
+
+
+/// <summary>
 /// Pulls a position onto the frame if it lies outside it.
 /// </summary>
 /// <param name="point">The position to clamp in place.</param>
